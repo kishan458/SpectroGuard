@@ -1,0 +1,48 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "users": {
+      ".read": "auth != null && root.child('users').child(auth.uid).child('role').val() === 'admin'",
+      "$uid": {
+        ".read": "auth != null && auth.uid === $uid",
+        "role": {
+          ".write": "auth != null && auth.uid !== $uid && root.child('users').child(auth.uid).child('role').val() === 'admin'",
+          ".validate": "newData.val() === 'admin' || newData.val() === 'viewer' || newData.val() === 'device' || newData.val() === 'pending'"
+        },
+        "email":     { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length < 200" },
+        "name":      { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.isString() && newData.val().length < 100" },
+        "lastLogin": { ".write": "auth != null && auth.uid === $uid", ".validate": "newData.val() === now" },
+        "$other":    { ".validate": false }
+      }
+    },
+
+    "drug_references": {
+      ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'viewer' || root.child('users').child(auth.uid).child('role').val() === 'device')",
+      ".write": "auth != null && root.child('users').child(auth.uid).child('role').val() === 'admin'"
+    },
+
+    "scans": {
+      ".read": "auth != null && (root.child('users').child(auth.uid).child('role').val() === 'admin' || root.child('users').child(auth.uid).child('role').val() === 'viewer')",
+      ".indexOn": ["ts", "drug"],
+      "$scanId": {
+        ".write": "auth != null && ((!data.exists() && newData.exists() && root.child('users').child(auth.uid).child('role').val() === 'device') || (data.exists() && !newData.exists() && root.child('users').child(auth.uid).child('role').val() === 'admin'))",
+        ".validate": "newData.hasChildren(['drug', 'result', 'confidence', 'uv_c', 'ir_c', 'deviceUid', 'ts'])",
+        "drug":         { ".validate": "newData.isString() && root.child('drug_references').child(newData.val()).exists()" },
+        "result":       { ".validate": "newData.val() === 'genuine' || newData.val() === 'fake' || newData.val() === 'unknown'" },
+        "confidence":   { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100" },
+        "uv_c":         { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 65535" },
+        "ir_c":         { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 65535" },
+        "ref_gen_uv":   { ".validate": "newData.isNumber()" },
+        "ref_gen_ir":   { ".validate": "newData.isNumber()" },
+        "ref_fake_uv":  { ".validate": "newData.isNumber()" },
+        "ref_fake_ir":  { ".validate": "newData.isNumber()" },
+        "deviceUid":    { ".validate": "newData.val() === auth.uid" },
+        "deviceMillis": { ".validate": "newData.isNumber()" },
+        "ts":           { ".validate": "newData.val() === now" },
+        "$other":       { ".validate": false }
+      }
+    }
+  }
+}
