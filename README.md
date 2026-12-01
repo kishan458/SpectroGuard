@@ -67,3 +67,26 @@ Open `index.html` in a browser, or deploy the repository to Vercel as a static s
 ## Tech stack
 
 ESP32 · Firebase Realtime Database · HTML / CSS / JavaScript · Chart.js · Vercel
+
+## Cloud security model
+
+| Identity | How it authenticates | What it can do (enforced by `database.rules.json`) |
+|---|---|---|
+| **admin** | Email/password or Google (Firebase Auth) | Read all data, change user roles, edit references, delete scans, export CSV |
+| **viewer** | Email/password or Google | Read scans and references |
+| **device** (ESP32) | `accounts:signInWithPassword` → 1-hour ID token sent as `?auth=` | Read references, **append** new scans only |
+| **pending** | Self sign-up | Nothing until an admin assigns a role |
+| anonymous | — | Nothing (`permission denied`) |
+
+Roles live at `/users/<uid>/role`. Users can write their own profile (email, name, last login) but never their own role.
+
+**Scan integrity rules:** scans are append-only (cannot be edited once written); `uv_c`/`ir_c` must be numbers in sensor range; `result` must be genuine/fake/unknown; `drug` must exist in `/drug_references`; `deviceUid` must equal the authenticated device; `ts` must equal the Firebase server time; unknown fields are rejected.
+
+**Realtime:** the dashboard uses Firebase SDK WebSocket listeners (`onValue`) instead of polling; new scans are pushed to every open dashboard, and the "Cloud → screen" KPI measures server-write-to-render latency using the server clock offset.
+
+## Remote scanning & device presence
+
+- **`/devices/esp32-01`**: the ESP32 sends a heartbeat every 20 s (`lastSeen` = server timestamp, state, Wi-Fi RSSI, uptime). The dashboard shows the device **online** if it was seen in the last 60 s.
+- **`/commands/esp32-01/request`**: an **admin** presses *Run scan*, which writes `{id, requestedBy, ts}`. Rules make sure only admins can do this and `requestedBy` is their own uid.
+- The ESP32 polls the request every 2 s. When it sees a new id, it scans and reports progress on **`/commands/esp32-01/status`** (`scanning` → `done` with the new scan id). Only the device role may write status.
+- On power-up the device ignores any command left over from before it booted.

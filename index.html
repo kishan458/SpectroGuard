@@ -165,6 +165,30 @@ footer{max-width:1320px;margin:0 auto;padding:0 32px 40px;font-size:11px;color:v
 nav{margin-left:0} nav a{padding:7px 10px}
 @media(max-width:1500px){#conn-time{display:none}}
 @media(max-width:1280px){.brand small{display:none}#conn-text{display:none}}
+/* ── remote scanner ── */
+.scanner{display:grid;grid-template-columns:1fr auto;gap:24px;align-items:center;padding:20px 22px}
+.sc-id{display:flex;align-items:center;gap:14px}
+.sc-ico{width:46px;height:46px;border-radius:12px;background:var(--chip);display:grid;place-items:center;flex-shrink:0}
+.sc-ico svg{width:24px;height:24px}
+.sc-name{font-size:16px;font-weight:700;display:flex;align-items:center;gap:10px}
+.pill{font-size:11px;font-weight:700;letter-spacing:.04em;padding:3px 9px;border-radius:20px;display:inline-flex;align-items:center;gap:6px}
+.pill i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.on{background:var(--gen-bg);color:var(--gen)} .pill.on i{animation:blink 1.6s infinite}
+.pill.off{background:var(--fake-bg);color:var(--fake)} .pill.busy{background:var(--ir-bg);color:var(--ir)}
+[data-theme="dark"] .pill.busy{background:rgba(240,163,60,.14)}
+@keyframes blink{50%{opacity:.3}}
+.sc-meta{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px;font-size:12px;color:var(--ink-2)}
+.sc-meta b{font-family:var(--mono);font-weight:500;color:var(--ink)}
+.sc-act{display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:240px}
+.btn-run{padding:12px 22px;border-radius:10px;border:0;background:var(--gen);color:#fff;font-size:14px;font-weight:700;display:inline-flex;align-items:center;gap:8px}
+[data-theme="dark"] .btn-run{color:#0f1115}
+.btn-run:disabled{opacity:.45;cursor:default}
+.btn-run .spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:spin .7s linear infinite;display:none}
+.btn-run.busy .spin{display:inline-block} .btn-run.busy .tri{display:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+.sc-msg{font-size:12px;color:var(--ink-2);text-align:right;min-height:16px}
+.sc-msg.ok{color:var(--gen)} .sc-msg.bad{color:var(--fake)}
+@media(max-width:760px){.scanner{grid-template-columns:1fr}.sc-act{align-items:stretch;min-width:0}.sc-msg{text-align:left}}
 /* ── auth ── */
 body.locked header nav, body.locked main, body.locked footer, body.locked .conn .dot, body.locked #conn-text, body.locked #conn-time, body.locked #user-chip{display:none}
 .gate{display:none;min-height:calc(100vh - 64px);align-items:center;justify-content:center;padding:32px 16px}
@@ -208,7 +232,8 @@ body.locked .gate{display:flex}
     </div>
     <nav>
       <a href="#overview">Overview</a>
-      <a href="#inspector">Scan inspector</a>
+      <a href="#scanner">Scanner</a>
+      <a href="#inspector">Inspector</a>
       <a href="#history">History</a>
       <a href="#references">References</a>
       <a href="#access" class="admin-only inl">Access control</a>
@@ -270,6 +295,29 @@ body.locked .gate{display:flex}
       <div class="card kpi"><div class="l">Avg confidence</div><div class="v" id="k-conf">—</div><div class="s">mean of all scans</div></div>
       <div class="card kpi"><div class="l">Medicines</div><div class="v" id="k-drugs">—</div><div class="s" id="k-drugs-s">with reference profiles</div></div>
       <div class="card kpi"><div class="l">Cloud → screen</div><div class="v" id="k-lat">—</div><div class="s" id="k-lat-s">latency of last live scan</div></div>
+    </div>
+  </section>
+
+  <!-- REMOTE SCANNER -->
+  <section id="scanner">
+    <div class="sec-h"><h2>Scanner</h2><p>Device presence via heartbeat · remote command via /commands</p></div>
+    <div class="card scanner">
+      <div class="sc-id">
+        <div class="sc-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="7" width="16" height="12" rx="2"/><path d="M8 7V4h8v3M9 13h6M12 10v6"/></svg></div>
+        <div>
+          <div class="sc-name"><span id="sc-name">esp32-01</span><span class="pill off" id="sc-pill"><i></i>OFFLINE</span></div>
+          <div class="sc-meta">
+            <span>Medicine <b id="sc-drug">—</b></span>
+            <span>Last seen <b id="sc-seen">never</b></span>
+            <span>Wi-Fi <b id="sc-rssi">—</b></span>
+            <span>Uptime <b id="sc-up">—</b></span>
+          </div>
+        </div>
+      </div>
+      <div class="sc-act">
+        <button class="btn-run" id="btn-run" disabled><span class="tri">▶</span><span class="spin"></span><span id="btn-run-t">Run scan</span></button>
+        <div class="sc-msg" id="sc-msg"></div>
+      </div>
     </div>
   </section>
 
@@ -522,6 +570,8 @@ function startData() {
   unsubs.push(onValue(ref(db, '.info/serverTimeOffset'), s => { serverOffset = s.val() || 0; }));
   unsubs.push(onValue(ref(db, 'drug_references'), s => { refs = s.val() || {}; if (scansLoaded) renderAll(); }, dataErr));
   unsubs.push(onValue(ref(db, 'scans'), s => onScans(s.val()), dataErr));
+  unsubs.push(onValue(ref(db, `devices/${DEVICE_ID}`), s => { dev = s.val(); renderScanner(); }, () => {}));
+  unsubs.push(onValue(ref(db, `commands/${DEVICE_ID}/status`), s => { cmdStatus = s.val(); onCmdStatus(); }, () => {}));
   if (role === 'admin') unsubs.push(onValue(ref(db, 'users'), s => renderUsers(s.val() || {}), e => {
     $('u-body').innerHTML = `<div class="empty">Cannot read /users: ${esc(e.message)}</div>`; }));
 }
@@ -563,6 +613,74 @@ function setConn(ok) {
   if (ok) $('err-banner').className = 'err-banner';
   $('foot-src').textContent = DB_URL.replace('https://','');
 }
+
+// ═════════════════════════ REMOTE SCANNER ═════════════════════════
+const DEVICE_ID = 'esp32-01';
+const ONLINE_MS = 60000;                 // heartbeat every 20 s → offline after 60 s of silence
+let dev = null, cmdStatus = null, pendingCmd = null, pendingTimer = null;
+const serverNow = () => Date.now() + serverOffset;
+const ago = ms => ms < 5000 ? 'just now' : ms < 60000 ? `${Math.round(ms/1000)} s ago` : ms < 3600000 ? `${Math.round(ms/60000)} min ago` : new Date(serverNow()-ms).toLocaleString();
+
+function deviceOnline() { return !!(dev && num(dev.lastSeen) && serverNow() - dev.lastSeen < ONLINE_MS); }
+
+function renderScanner() {
+  const online = deviceOnline(), busy = online && dev?.state === 'scanning';
+  const pill = $('sc-pill');
+  pill.className = 'pill ' + (busy ? 'busy' : online ? 'on' : 'off');
+  pill.innerHTML = `<i></i>${busy ? 'SCANNING' : online ? 'ONLINE' : 'OFFLINE'}`;
+  $('sc-drug').textContent = dev?.drug ? pretty(dev.drug) : '—';
+  $('sc-seen').textContent = num(dev?.lastSeen) ? ago(serverNow() - dev.lastSeen) : 'never';
+  $('sc-rssi').textContent = num(dev?.rssi) != null ? `${dev.rssi} dBm` : '—';
+  $('sc-up').textContent = num(dev?.uptimeS) != null ? `${Math.floor(dev.uptimeS/60)} min` : '—';
+  const btn = $('btn-run');
+  if (role !== 'admin') {
+    btn.disabled = true; $('btn-run-t').textContent = 'Run scan';
+    if (!pendingCmd) setScMsg('Only admins can trigger scans', '');
+    return;
+  }
+  btn.disabled = !online || busy || !!pendingCmd;
+  btn.classList.toggle('busy', !!pendingCmd || busy);
+  $('btn-run-t').textContent = pendingCmd || busy ? 'Scanning…' : 'Run scan';
+  if (!online && !pendingCmd) setScMsg('Scanner offline — power on the ESP32', 'bad');
+  else if (online && !pendingCmd && !busy && $('sc-msg').dataset.sticky !== '1') setScMsg('Place a tablet in the chamber, then press Run scan', '');
+}
+function setScMsg(text, cls, sticky) {
+  const m = $('sc-msg'); m.textContent = text; m.className = 'sc-msg ' + (cls || ''); m.dataset.sticky = sticky ? '1' : '';
+}
+
+$('btn-run').onclick = async () => {
+  if (role !== 'admin' || pendingCmd) return;
+  const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  pendingCmd = id; renderScanner();
+  setScMsg('Command sent — waiting for scanner…', '');
+  try {
+    await set(ref(db, `commands/${DEVICE_ID}/request`), { id, requestedBy: user.uid, ts: serverTimestamp() });
+  } catch (e) {
+    pendingCmd = null; renderScanner(); setScMsg('Denied by security rules: ' + e.message, 'bad', true); return;
+  }
+  clearTimeout(pendingTimer);
+  pendingTimer = setTimeout(() => {               // no ack within 15 s
+    if (pendingCmd === id && cmdStatus?.cmdId !== id) { pendingCmd = null; renderScanner(); setScMsg('No response from scanner — is it online?', 'bad', true); }
+  }, 15000);
+};
+
+function onCmdStatus() {
+  const st = cmdStatus;
+  if (!st || !pendingCmd || st.cmdId !== pendingCmd) { renderScanner(); return; }
+  clearTimeout(pendingTimer);
+  if (st.state === 'scanning') {
+    setScMsg('Scanning tablet… keep it still (≈15 s)', '');
+    pendingTimer = setTimeout(() => { if (pendingCmd === st.cmdId) { pendingCmd = null; renderScanner(); setScMsg('Scan timed out', 'bad', true); } }, 60000);
+  } else if (st.state === 'done') {
+    pendingCmd = null;
+    setScMsg(`Done: ${String(st.result || '').toUpperCase()} · ${fmt(st.confidence)}% confidence`, st.result === 'fake' ? 'bad' : 'ok', true);
+    if (st.scanId) { follow = true; selectedId = st.scanId; if (scans.find(x => x.id === st.scanId)) { renderInspector(); renderHistory(); } }
+  } else if (st.state === 'error') {
+    pendingCmd = null; setScMsg('Scanner reported an error saving the scan', 'bad', true);
+  }
+  renderScanner();
+}
+setInterval(() => { if (!document.body.classList.contains('locked')) renderScanner(); }, 2000);
 
 // ═════════════════════════ ACCESS CONTROL (admin) ═════════════════════════
 const ROLES = ['pending','viewer','admin','device'];
