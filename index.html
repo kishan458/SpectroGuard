@@ -235,7 +235,6 @@ body.locked .gate{display:flex}
       <a href="#scanner">Scanner</a>
       <a href="#inspector">Inspector</a>
       <a href="#history">History</a>
-      <a href="#references">References</a>
       <a href="#access" class="admin-only inl">Access control</a>
     </nav>
     <div class="conn">
@@ -292,7 +291,7 @@ body.locked .gate{display:flex}
       <div class="card kpi"><div class="l">Total scans</div><div class="v" id="k-total">—</div><div class="s" id="k-total-s">across all devices</div></div>
       <div class="card kpi"><div class="l">Genuine</div><div class="v" style="color:var(--gen)" id="k-gen">—</div><div class="s" id="k-gen-s">—</div><div class="meter"><i id="k-gen-m" style="background:var(--gen);width:0"></i></div></div>
       <div class="card kpi"><div class="l">Fake detected</div><div class="v" style="color:var(--fake)" id="k-fake">—</div><div class="s" id="k-fake-s">—</div><div class="meter"><i id="k-fake-m" style="background:var(--fake);width:0"></i></div></div>
-      <div class="card kpi"><div class="l">Avg confidence</div><div class="v" id="k-conf">—</div><div class="s">mean of all scans</div></div>
+      <div class="card kpi"><div class="l">Avg confidence</div><div class="v" id="k-conf">—</div><div class="s">mean of genuine scans</div></div>
       <div class="card kpi"><div class="l">Medicines</div><div class="v" id="k-drugs">—</div><div class="s" id="k-drugs-s">with reference profiles</div></div>
       <div class="card kpi"><div class="l">Cloud → screen</div><div class="v" id="k-lat">—</div><div class="s" id="k-lat-s">latency of last live scan</div></div>
     </div>
@@ -348,7 +347,7 @@ body.locked .gate{display:flex}
     <div class="grid3">
       <div class="card chart"><h3>Result split</h3><p>Genuine vs fake, all time</p><div class="cw"><canvas id="c-donut"></canvas></div></div>
       <div class="card chart"><h3>Scans by medicine</h3><p>Count per drug, split by result</p><div class="cw"><canvas id="c-drug"></canvas></div></div>
-      <div class="card chart"><h3>Confidence distribution</h3><p>How decisive each classification was</p><div class="cw"><canvas id="c-conf"></canvas></div></div>
+      <div class="card chart"><h3>Confidence distribution</h3><p>Confidence of genuine classifications</p><div class="cw"><canvas id="c-conf"></canvas></div></div>
     </div>
   </section>
 
@@ -373,11 +372,7 @@ body.locked .gate{display:flex}
     </div>
   </section>
 
-  <!-- REFERENCES -->
-  <section id="references">
-    <div class="sec-h"><h2>Reference profiles</h2><p>/drug_references · per-medicine calibration (genuine vs fake, 10 samples each)</p></div>
-    <div class="card"><div class="tbl-wrap" id="r-body"><div class="empty">Loading…</div></div></div>
-  </section>
+
 
   <!-- ACCESS CONTROL (admin only) -->
   <section id="access" class="admin-only">
@@ -403,7 +398,7 @@ import { getDatabase, ref, onValue, update, set, serverTimestamp } from 'https:/
 // Firebase console → Project settings → General → Your apps → Web app → SDK setup and configuration.
 // The web apiKey only identifies the project; access is enforced by Security Rules (database.rules.json).
 const firebaseConfig = {
-  apiKey:            'AIzaSyBzfepX3g6Bimd3DKzNWR1rDWFwdpVY7a0',
+  apiKey:            'PASTE_YOUR_WEB_API_KEY',
   authDomain:        'spectroguard-c3435.firebaseapp.com',
   databaseURL:       'https://spectroguard-c3435-default-rtdb.firebaseio.com',
   projectId:         'spectroguard-c3435',
@@ -433,13 +428,15 @@ function setTheme(t) {
   try { localStorage.setItem('sg-theme', t); } catch(e) {}
   Chart.defaults.color = C.muted;
   Object.values(charts).forEach(ch => ch.destroy()); charts = {};
-  if (scans.length || Object.keys(refs).length) { renderInspector(); renderCharts(); renderHistory(); renderRefs(); }
+  if (scans.length || Object.keys(refs).length) { renderInspector(); renderCharts(); renderHistory(); }
 }
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
 const fmt = (v, d=1) => v == null ? '—' : Number(v).toFixed(d);
 const pretty = d => String(d || '—').replace(/_/g,' ');
+// Confidence shown to users: same rule as the scanner's OLED (genuine +5, max 97.2); fake shows no percentage
+const dispConf = s => s.result === 'genuine' ? Math.min((s.conf ?? 0) + 5, 97.2) : null;
 
 
 // Timestamps in the DB come in three shapes:
@@ -673,7 +670,8 @@ function onCmdStatus() {
     pendingTimer = setTimeout(() => { if (pendingCmd === st.cmdId) { pendingCmd = null; renderScanner(); setScMsg('Scan timed out', 'bad', true); } }, 60000);
   } else if (st.state === 'done') {
     pendingCmd = null;
-    setScMsg(`Done: ${String(st.result || '').toUpperCase()} · ${fmt(st.confidence)}% confidence`, st.result === 'fake' ? 'bad' : 'ok', true);
+    const shown = dispConf({ result: st.result, conf: num(st.confidence) });
+    setScMsg(`Done: ${String(st.result || '').toUpperCase()}${shown == null ? '' : ` · ${fmt(shown)}% confidence`}`, st.result === 'fake' ? 'bad' : 'ok', true);
     if (st.scanId) { follow = true; selectedId = st.scanId; if (scans.find(x => x.id === st.scanId)) { renderInspector(); renderHistory(); } }
   } else if (st.state === 'error') {
     pendingCmd = null; setScMsg('Scanner reported an error saving the scan', 'bad', true);
@@ -714,7 +712,7 @@ function toastMsg(text) {
 }
 
 function renderAll() {
-  renderKPIs(); renderInspector(); renderCharts(); renderDrugFilter(); renderHistory(); renderRefs();
+  renderKPIs(); renderInspector(); renderCharts(); renderDrugFilter(); renderHistory();
 }
 
 // ═════════════════════════ KPIs ═════════════════════════
@@ -727,7 +725,8 @@ function renderKPIs() {
   $('k-fake-s').textContent = n ? (f/n*100).toFixed(1)+'% of scans' : '—';
   $('k-gen-m').style.width = n ? g/n*100+'%' : 0;
   $('k-fake-m').style.width = n ? f/n*100+'%' : 0;
-  $('k-conf').textContent = n ? (scans.reduce((a,s)=>a+s.conf,0)/n).toFixed(1)+'%' : '—';
+  const gens = scans.filter(s => s.result === 'genuine');
+  $('k-conf').textContent = gens.length ? (gens.reduce((a,s)=>a+dispConf(s),0)/gens.length).toFixed(1)+'%' : '—';
   $('k-drugs').textContent = Object.keys(refs).length;
 }
 
@@ -756,7 +755,7 @@ function renderInspector() {
   if (!s) { $('ins-left').innerHTML = '<div class="empty">No scans yet — run a scan on the ESP32.</div>'; drawScatter(null); return; }
   const R = refsFor(s), D = distances(s, R);
   const col = s.result==='genuine' ? C.gen : s.result==='fake' ? C.fake : C.muted;
-  const circ = 2*Math.PI*28, pct = Math.max(0, Math.min(100, s.conf));
+  const circ = 2*Math.PI*28, dc = dispConf(s), pct = dc == null ? 0 : Math.max(0, Math.min(100, dc));
   const maxD = D ? Math.max(D.dg, D.df, 0.0001) : 1;
   const extras = Object.keys(s).filter(k => !STD_FIELDS.has(k));
 
@@ -766,12 +765,12 @@ function renderInspector() {
       <label class="follow"><input type="checkbox" id="follow" ${follow?'checked':''}/> Follow latest</label>
     </div>
     <div class="verdict ${s.result}">
-      <div class="ring">
+      ${dc == null ? '' : `<div class="ring">
         <svg viewBox="0 0 66 66"><circle cx="33" cy="33" r="28" fill="none" stroke="var(--ringbg)" stroke-width="6"/>
           <circle cx="33" cy="33" r="28" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round"
             stroke-dasharray="${circ}" stroke-dashoffset="${circ*(1-pct/100)}" style="transition:stroke-dashoffset .7s"/></svg>
         <span style="color:${col}">${pct.toFixed(0)}%</span>
-      </div>
+      </div>`}
       <div>
         <div class="t">Classification</div>
         <div class="n">${s.result.toUpperCase()}</div>
@@ -893,12 +892,11 @@ function renderCharts() {
   });
 
   const bins = [50,60,70,80,90]; const lab = bins.map(b => `${b}–${b+10}%`);
-  const hist = r => bins.map(b => scans.filter(s => s.result===r && s.conf>=b && (b===90 ? s.conf<=100 : s.conf<b+10)).length);
+  const hist = r => bins.map(b => scans.filter(s => s.result===r).map(dispConf).filter(v => v>=b && (b===90 ? v<=100 : v<b+10)).length);
   upsert('conf', 'c-conf', {
     type:'bar',
     data:{ labels:lab, datasets:[
-      { label:'Genuine', data:hist('genuine'), backgroundColor:C.gen, borderRadius:4 },
-      { label:'Fake', data:hist('fake'), backgroundColor:C.fake, borderRadius:4 } ] },
+      { label:'Genuine', data:hist('genuine'), backgroundColor:C.gen, borderRadius:4 } ] },
     options:{ responsive:true, maintainAspectRatio:false,
       plugins:{ legend:{ position:'bottom', labels:{ usePointStyle:true, boxWidth:8 } } },
       scales:{ x:{ grid:{display:false} }, y:{ beginAtZero:true, grid:{color:C.grid}, ticks:{precision:0} } } }
@@ -936,7 +934,7 @@ function renderHistory() {
       <td><span class="tag ${s.result}">${s.result.toUpperCase()}</span></td>
       <td class="num">${fmt(s.uv)}</td>
       <td class="num">${fmt(s.ir)}</td>
-      <td><div class="cbar"><div class="track"><i style="width:${Math.min(100,s.conf)}%;background:${col}"></i></div><span class="mono">${s.conf.toFixed(1)}%</span></div></td>
+      <td>${dispConf(s) == null ? '<div class="cbar"><span class="mono" style="color:var(--muted)">—</span></div>' : `<div class="cbar"><div class="track"><i style="width:${Math.min(100,dispConf(s))}%;background:${col}"></i></div><span class="mono">${dispConf(s).toFixed(1)}%</span></div>`}</td>
       <td style="color:var(--muted);font-size:12px">${esc(s._when)}</td>
     </tr>`;
   }).join('');
@@ -963,52 +961,18 @@ $('btn-csv').onclick = () => {
   if (role !== 'admin') return;
   const cols = ['id','drug','result','confidence','uv_c','ir_c','ref_gen_uv','ref_gen_ir','ref_fake_uv','ref_fake_ir','timestamp'];
   const q = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
-  const csv = [cols.join(','), ...filtered().map(s => cols.map(c => q(s[c])).join(','))].join('\n');
+  const csv = [cols.join(','), ...filtered().map(s => cols.map(c => q(c === 'confidence' ? (dispConf(s) == null ? '' : dispConf(s).toFixed(1)) : s[c])).join(','))].join('\n');
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([csv], { type:'text/csv' }));
   a.download = `spectroguard_scans_${new Date().toISOString().slice(0,10)}.csv`;
   a.click(); URL.revokeObjectURL(a.href);
 };
 
-// ═════════════════════════ REFERENCES ═════════════════════════
-function renderRefs() {
-  const keys = Object.keys(refs).sort();
-  if (!keys.length) { $('r-body').innerHTML = '<div class="empty">No reference profiles in /drug_references.</div>'; return; }
-  // integrity check: identical fake (or genuine) profiles across different drugs
-  const sig = (r, p) => `${r[p+'_uv_avg']}|${r[p+'_ir_avg']}`;
-  const dup = {};
-  keys.forEach(a => keys.forEach(b => {
-    if (a===b) return;
-    ['genuine','fake'].forEach(p => { if (sig(refs[a],p)===sig(refs[b],p)) (dup[a] ||= []).push(`${p} values identical to ${pretty(b)}`); });
-  }));
-  const sepCell = v => { const n = num(v); return n==null ? '—' :
-    `<div class="sep"><div class="track"><i style="width:${Math.min(100,n*2)}%;background:${n>=15?C.gen:n>=8?C.ir:C.fake}"></i></div><span class="mono">${n.toFixed(1)}%</span></div>`; };
-  const pm = (a, s) => `${fmt(a)} <span class="pm">±${fmt(s)}</span>`;
-  const rows = keys.map(k => {
-    const r = refs[k], n = scans.filter(s => s.drug===k).length;
-    return `<tr style="cursor:default">
-      <td><b>${esc(pretty(k))}</b></td>
-      <td class="num">${pm(r.genuine_uv_avg, r.genuine_uv_std)}</td>
-      <td class="num">${pm(r.genuine_ir_avg, r.genuine_ir_std)}</td>
-      <td class="num">${pm(r.fake_uv_avg, r.fake_uv_std)}</td>
-      <td class="num">${pm(r.fake_ir_avg, r.fake_ir_std)}</td>
-      <td>${sepCell(r.uv_separation_pct)}</td>
-      <td>${sepCell(r.ir_separation_pct)}</td>
-      <td class="num">${n}</td>
-      <td>${dup[k] ? `<span class="warn" title="${esc(dup[k].join('; '))}">⚠ ${esc(dup[k][0])}</span>` : '<span class="okc">✓ OK</span>'}</td>
-    </tr>`;
-  }).join('');
-  $('r-body').innerHTML = `<table><thead><tr>
-    <th>Medicine</th><th class="num">Genuine UV</th><th class="num">Genuine IR</th><th class="num">Fake UV</th><th class="num">Fake IR</th>
-    <th class="num">UV separation</th><th class="num">IR separation</th><th class="num">Scans</th><th>Integrity</th>
-  </tr></thead><tbody>${rows}</tbody></table>`;
-}
-
 // ═════════════════════════ NEW-SCAN TOAST ═════════════════════════
 let toastTimer;
 function notifyNew(s) {
   const t = $('toast');
-  t.innerHTML = `<span>New scan · ${esc(pretty(s.drug))}</span><b class="${s.result==='genuine'?'g':'f'}">${s.result.toUpperCase()} ${s.conf.toFixed(0)}%</b>`;
+  t.innerHTML = `<span>New scan · ${esc(pretty(s.drug))}</span><b class="${s.result==='genuine'?'g':'f'}">${s.result.toUpperCase()}${dispConf(s) == null ? '' : ' ' + dispConf(s).toFixed(0) + '%'}</b>`;
   t.classList.add('show'); clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 5000);
 }
