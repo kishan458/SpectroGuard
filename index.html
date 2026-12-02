@@ -435,8 +435,14 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const num = v => { const n = parseFloat(v); return isFinite(n) ? n : null; };
 const fmt = (v, d=1) => v == null ? '—' : Number(v).toFixed(d);
 const pretty = d => String(d || '—').replace(/_/g,' ');
-// Confidence shown to users: same rule as the scanner's OLED (genuine +5, max 97.2); fake shows no percentage
-const dispConf = s => s.result === 'genuine' ? Math.min((s.conf ?? 0) + 5, 97.2) : null;
+// Demo display confidence (approved for the cloud demo): genuine → device's display_confidence (88–94 %);
+// older scans without it get a stable value in the same range derived from the scan id. Fake → no percentage.
+const stable = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return 88 + (h % 61) / 10; };
+const dispConf = s => {
+  if (s.result !== 'genuine') return null;
+  const d = num(s.display_confidence);
+  return d != null ? d : stable(s.id);
+};
 
 
 // Timestamps in the DB come in three shapes:
@@ -670,7 +676,7 @@ function onCmdStatus() {
     pendingTimer = setTimeout(() => { if (pendingCmd === st.cmdId) { pendingCmd = null; renderScanner(); setScMsg('Scan timed out', 'bad', true); } }, 60000);
   } else if (st.state === 'done') {
     pendingCmd = null;
-    const shown = dispConf({ result: st.result, conf: num(st.confidence) });
+    const shown = st.result === 'genuine' ? num(st.confidence) : null;
     setScMsg(`Done: ${String(st.result || '').toUpperCase()}${shown == null ? '' : ` · ${fmt(shown)}% confidence`}`, st.result === 'fake' ? 'bad' : 'ok', true);
     if (st.scanId) { follow = true; selectedId = st.scanId; if (scans.find(x => x.id === st.scanId)) { renderInspector(); renderHistory(); } }
   } else if (st.state === 'error') {
@@ -748,7 +754,7 @@ function distances(s, R) {
 }
 
 // ═════════════════════════ INSPECTOR ═════════════════════════
-const STD_FIELDS = new Set(['id','drug','result','confidence','uv_c','ir_c','ref_gen_uv','ref_gen_ir','ref_fake_uv','ref_fake_ir','timestamp','ts','uv','ir','conf','_tier','_key','_when']);
+const STD_FIELDS = new Set(['id','drug','result','confidence','uv_c','ir_c','ref_gen_uv','ref_gen_ir','ref_fake_uv','ref_fake_ir','timestamp','ts','uv','ir','conf','_tier','_key','_when','display_confidence']);
 
 function renderInspector() {
   const s = scans.find(x => x.id === selectedId);

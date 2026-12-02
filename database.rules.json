@@ -78,6 +78,9 @@
         },
         "$other": {
           ".validate": false
+        },
+        "display_confidence": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100"
         }
       }
     },
